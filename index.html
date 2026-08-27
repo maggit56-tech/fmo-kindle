@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1.0">
+<title>FMO Kindle Lite</title>
+<style>
+html,body{margin:0;padding:0;background:#fff;color:#000;font-family:Arial,sans-serif;font-size:18px}
+.page{padding:12px}.hide{display:none}
+#top{overflow:hidden;border-bottom:2px solid #000;padding-bottom:7px}
+#clock{float:left;font-size:15px}#state{float:right;font-size:15px;font-weight:bold}
+#server{padding:10px 0 6px;border-bottom:1px solid #000;font-weight:bold}
+#server .k{display:inline-block;width:85px;font-size:14px}
+#talk{margin:10px 0;border-top:3px solid #000;border-bottom:3px solid #000;text-align:center;padding:13px 3px}
+#talk-label{font-size:12px;letter-spacing:1px}
+#call{font-size:42px;font-weight:bold;line-height:1.15;margin:5px 0}
+#grid{font-size:18px;font-weight:bold}
+table{width:100%;border-collapse:collapse;table-layout:fixed}
+td{border-bottom:1px solid #000;padding:8px 4px}
+.key{width:43%;font-size:14px;font-weight:bold}
+.val{width:57%;text-align:right;font-size:19px;font-weight:bold}
+#bottom{overflow:hidden;margin-top:12px}
+button,input,select{font-family:Arial,sans-serif;font-size:18px;border:2px solid #000;background:#fff;color:#000}
+button{padding:6px 13px;font-weight:bold}
+#settingsBtn{float:left}#hostview{float:right;font-size:13px;padding-top:8px}
+h1{font-size:25px;border-bottom:3px solid #000;padding-bottom:7px}
+.row{margin:14px 0}.row label{display:block;font-weight:bold;margin-bottom:5px}
+.row input,.row select{width:94%;padding:7px}
+.note{border:1px solid #000;padding:8px;margin:14px 0;font-size:13px;line-height:1.45}
+#log{border:1px solid #000;padding:7px;margin-top:12px;height:92px;overflow:auto;font-size:12px;white-space:pre-wrap}
+#diag{font-size:13px;margin-top:10px}
+</style>
+</head>
+<body>
+<div id="main" class="page">
+<div id="top"><span id="clock">----/--/-- --:--</span><span id="state">未配置</span></div>
+<div id="server"><span class="k">SERVER</span><span id="serverName">------</span></div>
+<div id="talk"><div id="talk-label">CURRENT CALLSIGN</div><div id="call">------</div><div id="grid">GRID: ------</div></div>
+<table>
+<tr><td class="key">MY CALL</td><td id="myCall" class="val">------</td></tr>
+<tr><td class="key">MY GRID</td><td id="myGrid" class="val">------</td></tr>
+<tr><td class="key">DEVICE</td><td id="device" class="val">------</td></tr>
+<tr><td class="key">TODAY QSO</td><td id="today" class="val">0</td></tr>
+<tr><td class="key">TOTAL QSO</td><td id="total" class="val">0</td></tr>
+</table>
+<div id="bottom"><button id="settingsBtn">设置</button><span id="hostview">尚未配置 FMO</span></div>
+</div>
+
+<div id="settings" class="page hide">
+<h1>FMO Kindle Lite</h1>
+<div class="row"><label>FMO 地址</label><input id="host" type="text" placeholder="192.168.1.100"></div>
+<div class="row"><label>端口</label><input id="port" type="text" value="80"></div>
+<div class="row"><label>协议</label><select id="proto"><option value="ws">ws</option><option value="wss">wss</option></select></div>
+<div class="note">Kindle 与 FMO 应在同一网络。地址只填 IP 或主机名，不填 http://、ws:// 或路径。</div>
+<button id="saveBtn">保存并连接</button>
+<button id="backBtn">返回</button>
+<button id="testBtn">重新连接</button>
+<div id="diag">浏览器检测：等待...</div>
+<div id="log"></div>
+</div>
+
+<script>
+(function(){
+"use strict";
+var A={
+ws:null,ew:null,connected:false,queue:[],active:null,timer:null,reconnectTimer:null,reconnectCount:0,maxReconnect:10,
+stationTimer:null,myCall:"",myGrid:"",qso:[],gridCache:{},cfg:{host:"",port:"80",proto:"ws"},
+id:function(x){return document.getElementById(x);},
+esc:function(s){return String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");},
+text:function(id,v){var e=this.id(id),s;if(!e)return;s=(v===null||typeof v==="undefined"||v==="")?"------":String(v);if(e.innerHTML!==s)e.innerHTML=this.esc(s);},
+trim:function(s){return String(s||"").replace(/^\s+|\s+$/g,"");},
+hostOnly:function(s){s=this.trim(s);s=s.replace(/^(https?|wss?):?\/\//i,"");s=s.replace(/\/+$/,"");return s;},
+pad:function(n){n=parseInt(n,10);return n<10?"0"+n:String(n);},
+log:function(s){var e=this.id("log"),d=new Date(),x;if(!e)return;x=this.pad(d.getHours())+":"+this.pad(d.getMinutes())+":"+this.pad(d.getSeconds())+" "+s;e.innerHTML=this.esc(x+"\n")+e.innerHTML;},
+show:function(w){this.id("main").className=w==="main"?"page":"page hide";this.id("settings").className=w==="settings"?"page":"page hide";},
+startClock:function(){var self=this;function f(){var d=new Date();self.text("clock",d.getFullYear()+"/"+self.pad(d.getMonth()+1)+"/"+self.pad(d.getDate())+" "+self.pad(d.getHours())+":"+self.pad(d.getMinutes()));}f();setInterval(f,30000);},
+bind:function(){var self=this;this.id("settingsBtn").onclick=function(){self.openSettings();};this.id("backBtn").onclick=function(){self.show("main");};this.id("saveBtn").onclick=function(){self.save();};this.id("testBtn").onclick=function(){self.disconnect();self.connect();};},
+detect:function(){var t=[];t.push(window.WebSocket?"WebSocket: OK":"WebSocket: NO");t.push(window.localStorage?"Storage: OK":"Storage: NO");t.push("UA: "+navigator.userAgent);this.id("diag").innerHTML=this.esc(t.join(" | "));},
+load:function(){var s,o;try{s=localStorage.getItem("fmo-kindle-v2");if(s){o=JSON.parse(s);if(o.host)this.cfg.host=this.hostOnly(o.host);if(o.port)this.cfg.port=String(o.port);if(o.proto==="ws"||o.proto==="wss")this.cfg.proto=o.proto;}}catch(e){}this.hostDisplay();},
+save:function(){var h=this.hostOnly(this.id("host").value),p=this.trim(this.id("port").value)||"80",r=this.id("proto").value==="wss"?"wss":"ws";if(!h){this.log("请填写 FMO 地址");return;}this.cfg={host:h,port:p,proto:r};try{localStorage.setItem("fmo-kindle-v2",JSON.stringify(this.cfg));}catch(e){}this.hostDisplay();this.disconnect();this.show("main");this.connect();},
+openSettings:function(){this.id("host").value=this.cfg.host;this.id("port").value=this.cfg.port;this.id("proto").value=this.cfg.proto;this.show("settings");},
+hostDisplay:function(){this.text("hostview",this.cfg.host?this.cfg.proto+"://"+this.cfg.host+":"+this.cfg.port:"尚未配置 FMO");},
+status:function(s){this.text("state",s);},
+connect:function(){var self=this,base;if(!this.cfg.host){this.status("未配置");this.openSettings();return;}if(!window.WebSocket){this.status("无 WebSocket");this.openSettings();this.log("浏览器不支持 WebSocket");return;}base=this.cfg.proto+"://"+this.cfg.host+":"+this.cfg.port;this.status("连接中");this.log("连接 "+base+"/ws");try{this.ws=new WebSocket(base+"/ws");this.ws.onopen=function(){self.connected=true;self.reconnectCount=0;self.status("已连接");self.log("/ws 已连接");self.fetchAll();self.startPoll();};this.ws.onmessage=function(e){self.onMain(e.data);};this.ws.onerror=function(){self.status("连接错误");self.log("/ws 连接错误");};this.ws.onclose=function(){self.connected=false;self.status("未连接");self.stopPoll();self.abort();self.schedule();};}catch(e1){this.status("连接失败");this.schedule();}try{this.ew=new WebSocket(base+"/events");this.ew.onopen=function(){self.log("/events 已连接");};this.ew.onmessage=function(e){self.onEvents(e.data);};this.ew.onerror=function(){self.log("/events 连接错误");};}catch(e2){}},
+disconnect:function(){if(this.reconnectTimer)clearTimeout(this.reconnectTimer);this.stopPoll();this.abort();this.queue=[];this.connected=false;if(this.ws){try{this.ws.onclose=null;this.ws.close();}catch(e){}this.ws=null;}if(this.ew){try{this.ew.close();}catch(e2){}this.ew=null;}},
+schedule:function(){var self=this,d;if(this.reconnectCount>=this.maxReconnect){this.status("重连停止");return;}this.reconnectCount++;d=1000*Math.pow(2,this.reconnectCount-1);if(d>30000)d=30000;this.reconnectTimer=setTimeout(function(){if(!self.connected)self.connect();},d);},
+expected:function(t,s){if(t==="station"&&s==="getListRange")return "getListResponse";return s+"Response";},
+request:function(req,cb){this.queue.push({req:req,cb:cb||function(){}});this.next();},
+next:function(){var self=this;if(this.active||this.queue.length===0)return;if(!this.connected||!this.ws||this.ws.readyState!==1)return;this.active=this.queue.shift();try{this.ws.send(JSON.stringify(this.active.req));}catch(e){this.finish(null);return;}this.timer=setTimeout(function(){self.finish(null);},10000);},
+onMain:function(raw){var r,q,x;try{r=JSON.parse(raw);}catch(e){return;}if(!this.active)return;q=this.active.req;x=this.expected(q.type,q.subType);if(r.type===q.type&&(r.subType===x||r.subType===q.subType))this.finish(r);},
+finish:function(r){var a=this.active,cb=a?a.cb:null;if(this.timer){clearTimeout(this.timer);this.timer=null;}this.active=null;if(cb){try{cb(r);}catch(e){}}this.next();},
+abort:function(){if(this.timer)clearTimeout(this.timer);this.timer=null;this.active=null;},
+fetchAll:function(){var self=this;this.request({type:"user",subType:"getInfo"},function(r){if(r&&r.code===0&&r.data&&r.data.callsign){self.myCall=r.data.callsign;self.text("myCall",self.myCall);}});this.request({type:"config",subType:"getCordinate"},function(r){if(r&&r.code===0&&r.data&&typeof r.data.latitude!=="undefined"){self.myGrid=self.toGrid(r.data.latitude,r.data.longitude);self.text("myGrid",self.myGrid);}});this.request({type:"station",subType:"getCurrent"},function(r){if(r&&r.code===0&&r.data&&r.data.name)self.text("serverName",r.data.name);});this.request({type:"config",subType:"getUserPhyDeviceName"},function(r){if(r&&r.code===0&&r.data&&r.data.deviceName)self.text("device",r.data.deviceName);});this.qsoPage(0,[],0,0);},
+startPoll:function(){var self=this;this.stopPoll();this.stationTimer=setInterval(function(){if(self.connected)self.request({type:"station",subType:"getCurrent"},function(r){if(r&&r.code===0&&r.data&&r.data.name)self.text("serverName",r.data.name);});},30000);},
+stopPoll:function(){if(this.stationTimer){clearInterval(this.stationTimer);this.stationTimer=null;}},
+qsoPage:function(page,all,total,today){var self=this,d=new Date(),start;d.setHours(0,0,0,0);start=Math.floor(d.getTime()/1000);this.request({type:"qso",subType:"getList",data:{page:page}},function(r){var list,i,it;if(!r||r.code!==0||!r.data||!r.data.list){self.qsoDone(all,total,today);return;}list=r.data.list;if(list.length===0){self.qsoDone(all,total,today);return;}if(page===0&&list[0]&&typeof list[0].logId!=="undefined")total=list[0].logId;for(i=0;i<list.length;i++){it=list[i];all.push(it);if(it.timestamp&&it.timestamp>=start)today++;}if(list.length>=20&&page<200)self.qsoPage(page+1,all,total,today);else self.qsoDone(all,total,today);});},
+qsoDone:function(all,total,today){this.qso=all||[];this.text("today",today||0);this.text("total",total||0);},
+onEvents:function(raw){var p,i,s;try{p=String(raw).split("}{");for(i=0;i<p.length;i++){s=p[i];if(p.length>1){if(i===0)s=s+"}";else if(i===p.length-1)s="{"+s;else s="{"+s+"}";}this.eventOne(JSON.parse(s));}}catch(e){}},
+eventOne:function(ev){var d,key,g,i,it;if(!ev||ev.type!=="qso"||ev.subType!=="callsign"||!ev.data)return;d=ev.data;if(d.callsign&&d.grid){key=String(d.callsign).replace(/^RE>/,"");this.gridCache[key]=d.grid;}if(d.isSpeaking&&d.callsign===this.myCall)return;if(!d.isSpeaking||!d.callsign)return;this.text("call",d.callsign);key=String(d.callsign).replace(/^RE>/,"");g=d.grid||this.gridCache[key];if(!g){for(i=0;i<this.qso.length;i++){it=this.qso[i];if(it&&it.toCallsign===key&&it.grid){g=it.grid;break;}}}this.text("grid","GRID: "+(g||"------"));},
+toGrid:function(lat,lon){var a,b,c,d,e,f;lat=parseFloat(lat);lon=parseFloat(lon);if(isNaN(lat)||isNaN(lon))return "";a=lon+180;b=lat+90;c=Math.floor(a/20);d=Math.floor(b/10);e=Math.floor((a%20)/2);f=Math.floor(b%10);return String.fromCharCode(65+c)+String.fromCharCode(65+d)+String(e)+String(f)+String.fromCharCode(97+Math.floor(((a%20)%2)*12))+String.fromCharCode(97+Math.floor((b%10-f)*24));},
+init:function(){this.bind();this.detect();this.startClock();this.load();this.show("main");if(this.cfg.host)this.connect();else this.openSettings();}
+};
+function ready(){A.init();}
+if(document.readyState==="complete"||document.readyState==="interactive")setTimeout(ready,0);
+else if(document.addEventListener)document.addEventListener("DOMContentLoaded",ready,false);
+else window.onload=ready;
+}());
+</script>
+</body>
+</html>
